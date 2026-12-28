@@ -5,6 +5,9 @@ on:
       observe: {description: Minutes to watch after the break, default: "35"}
       runs: {description: "Runs, as a JSON list", default: "[1,2,3]"}
       settle: {description: Minutes to wait before the break, default: "8"}
+      scenarios:
+        description: Tests to run, as a JSON list
+        default: '["nothing","app-crash","wrong-health-check","app-errors","memory-leak","cpu-limit","missing-image","node-down","pod-network","dns-down","api-server-down","etcd-full"]'
 permissions: {contents: read}
 env:
   NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
@@ -19,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         run: ${{ fromJSON(inputs.runs) }}
-        scenario: [nothing, app-crash, wrong-health-check, app-errors, memory-leak, cpu-limit, missing-image, node-down, pod-network, dns-down, api-server-down, etcd-full]
+        scenario: ${{ fromJSON(inputs.scenarios) }}
     env:
       SCENARIO: ${{ matrix.scenario }}
       RUN: ${{ matrix.run }}
