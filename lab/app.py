@@ -1,5 +1,7 @@
 # The test application. Environment variables switch on one kind of failure.
-import http.server, os, socket, threading, time
+import http.server, os, signal, socket, threading, time
+# Stop at once when Kubernetes asks, so replacing the pods doesn't add 30 seconds to every test.
+signal.signal(signal.SIGTERM, lambda *a: os._exit(0))
 if os.getenv("CRASH"):
     time.sleep(3); raise SystemExit("broken setting")
 if os.getenv("LEAK"):

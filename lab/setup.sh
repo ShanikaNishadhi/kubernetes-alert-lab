@@ -3,6 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 kind create cluster --config kind.yaml --image "$NODE_IMAGE" --wait 3m
+if [ "$SCENARIO" = etcd-full ]; then
+  # Done before monitoring is installed, because the restart would set off an alert.
+  # A small limit, so etcd can be filled in seconds. The default limit is 2 GB.
+  docker exec kind-control-plane sed -i 's/^    - etcd$/    - etcd\n    - --quota-backend-bytes=100000000/' /etc/kubernetes/manifests/etcd.yaml
+  sleep 40; for i in $(seq 60); do kubectl get --raw=/readyz >/dev/null 2>&1 && break; sleep 3; done
+  kubectl get pod -n kube-system etcd-kind-control-plane -o yaml | grep quota-backend
+fi
 # Keep monitoring off kind-worker2, the node that gets broken.
 kubectl cordon kind-worker2
 git clone -q --depth 1 --branch "$KUBE_PROMETHEUS" https://github.com/prometheus-operator/kube-prometheus.git /tmp/kp
@@ -18,12 +25,6 @@ for i in $(seq 60); do kubectl get statefulset -n monitoring prometheus-k8s aler
 kubectl rollout status -n monitoring statefulset/prometheus-k8s --timeout=6m
 kubectl rollout status -n monitoring statefulset/alertmanager-main --timeout=6m
 kubectl wait -n monitoring --for=condition=Available deployment --all --timeout=5m
-if [ "$SCENARIO" = etcd-full ]; then
-  # A small limit, so etcd can be filled in seconds. The default limit is 2 GB.
-  docker exec kind-control-plane sed -i 's/^    - etcd$/    - etcd\n    - --quota-backend-bytes=100000000/' /etc/kubernetes/manifests/etcd.yaml
-  sleep 40; for i in $(seq 60); do kubectl get --raw=/readyz >/dev/null 2>&1 && break; sleep 3; done
-  kubectl get pod -n kube-system etcd-kind-control-plane -o yaml | grep quota-backend
-fi
 kubectl uncordon kind-worker2
 kubectl rollout status -n shop deployment/shop --timeout=3m
 kubectl get pods -A -o wide

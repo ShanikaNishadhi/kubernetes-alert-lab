@@ -1,5 +1,5 @@
 """Breaks one thing, then records when the outside check fails and when each default alert fires."""
-import json, os, subprocess, sys, threading, time, urllib.request
+import concurrent.futures, json, os, subprocess, sys, threading, time, urllib.request
 S = os.environ["SCENARIO"]; OBSERVE = float(os.environ["OBSERVE"]) * 60; SETTLE = float(os.environ["SETTLE"]) * 60
 def sh(c, check=True):
     r = subprocess.run(c, shell=True, capture_output=True, text=True, timeout=180)
@@ -9,10 +9,15 @@ def sh(c, check=True):
 def env(v): sh(f"kubectl set env -n shop deployment/shop {v}")
 def etcd_full():
     open("/tmp/fill", "w").write("x" * 900_000)
-    for i in range(400):
-        r = subprocess.run(f"kubectl create configmap fill-{i} -n default --from-file=/tmp/fill", shell=True, capture_output=True, text=True)
-        if "space exceeded" in r.stderr: print("etcd is full after", i, "entries:", r.stderr.strip()[:200]); return
-    raise SystemExit("etcd never filled up")
+    full = threading.Event(); when = []
+    def add(i):
+        if full.is_set(): return
+        r = subprocess.run(f"kubectl create configmap fill-{i} -n default --from-file=/tmp/fill --request-timeout=30s", shell=True, capture_output=True, text=True)
+        if "space exceeded" in r.stderr:
+            when.append(time.time()); full.set(); print("etcd is full:", r.stderr.strip()[:200])
+    with concurrent.futures.ThreadPoolExecutor(6) as pool: list(pool.map(add, range(400)))
+    if not when: raise SystemExit("etcd never filled up")
+    return min(when)
 BREAK = {
     "nothing": lambda: None,
     "app-crash": lambda: env("CRASH=1"),
@@ -50,8 +55,7 @@ before = alerts(); print("Already active before the break:", sorted(before), flu
 threading.Thread(target=outside, daemon=True).start(); time.sleep(30)
 healthy = sum(o for _, o in probe) / len(probe)
 if healthy < 0.95: raise SystemExit(f"The application wasn't healthy before the break ({healthy:.0%})")
-start = time.time(); BREAK[S](); t0 = time.time()
-if S != "etcd-full": t0 = start
+start = time.time(); filled = BREAK[S](); t0 = filled if S == "etcd-full" else start
 print("Broken at", time.strftime("%H:%M:%S", time.gmtime(t0)), flush=True)
 pending, firing, sent, errors, shown = {}, {}, {}, 0, False
 while time.time() - t0 < OBSERVE:
