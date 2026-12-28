@@ -1,0 +1,40 @@
+name: Alert lab
+on:
+  workflow_dispatch:
+    inputs:
+      observe: {description: Minutes to watch after the break, default: "35"}
+      runs: {description: "Runs, as a JSON list", default: "[1,2,3]"}
+      settle: {description: Minutes to wait before the break, default: "5"}
+permissions: {contents: read}
+env:
+  NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  KUBE_PROMETHEUS: v0.19.0
+  KIND: v0.33.0
+jobs:
+  break:
+    name: ${{ matrix.scenario }} ${{ matrix.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(inputs.runs) }}
+        scenario: [nothing, app-crash, wrong-health-check, app-errors, memory-leak, cpu-limit, missing-image, node-down, pod-network, dns-down, api-server-down, etcd-full]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      RUN: ${{ matrix.run }}
+      # The default rule for a container that can't start waits an hour.
+      OBSERVE: ${{ matrix.scenario == 'missing-image' && inputs.observe == '35' && '70' || inputs.observe }}
+      SETTLE: ${{ inputs.settle }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kind
+        run: |
+          curl -fsSLo kind https://github.com/kubernetes-sigs/kind/releases/download/$KIND/kind-linux-amd64
+          curl -fsSL https://github.com/kubernetes-sigs/kind/releases/download/$KIND/kind-linux-amd64.sha256sum | awk '{print $1"  kind"}' | sha256sum -c -
+          sudo install kind /usr/local/bin/kind
+      - run: bash lab/setup.sh
+      - run: python3 lab/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ matrix.scenario }}-${{ matrix.run }}", path: result.json, if-no-files-found: warn}

@@ -1,0 +1,27 @@
+# The test application. Environment variables switch on one kind of failure.
+import http.server, os, socket, threading, time
+if os.getenv("CRASH"):
+    time.sleep(3); raise SystemExit("broken setting")
+if os.getenv("LEAK"):
+    def leak():
+        keep = []
+        while True:
+            keep.append(bytearray(b"x" * 1024 * 1024)); time.sleep(0.25)
+    threading.Thread(target=leak, daemon=True).start()
+if os.getenv("BURN"):
+    def burn():
+        while True: pass
+    for _ in range(4): threading.Thread(target=burn, daemon=True).start()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        code = 200
+        if self.path not in ("/", "/healthz"): code = 404
+        if self.path == "/":
+            if os.getenv("ERRORS"): code = 500
+            else:
+                # Like most real applications, it looks up another service by name.
+                try: socket.getaddrinfo("kubernetes.default.svc.cluster.local", 443)
+                except OSError: code = 502
+        self.send_response(code); self.end_headers(); self.wfile.write(str(code).encode())
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("", 8080), H).serve_forever()
