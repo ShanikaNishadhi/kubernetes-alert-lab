@@ -5,6 +5,7 @@ on:
       observe: {description: Minutes to watch after the break, default: "35"}
       runs: {description: "Runs, as a JSON list", default: "[1,2,3]"}
       settle: {description: Minutes to wait before the break, default: "8"}
+      better: {description: Add the alerts in better-alerts.yaml, type: boolean, default: false}
       scenarios:
         description: Tests to run, as a JSON list
         default: '["nothing","app-crash","wrong-health-check","app-errors","memory-leak","cpu-limit","missing-image","node-down","pod-network","dns-down","api-server-down","etcd-full"]'
@@ -20,6 +21,8 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      # Leaves room for other jobs on the same account.
+      max-parallel: 18
       matrix:
         run: ${{ fromJSON(inputs.runs) }}
         scenario: ${{ fromJSON(inputs.scenarios) }}
@@ -29,6 +32,7 @@ jobs:
       # The default rule for a container that can't start waits an hour.
       OBSERVE: ${{ matrix.scenario == 'missing-image' && inputs.observe == '35' && '70' || inputs.observe }}
       SETTLE: ${{ inputs.settle }}
+      BETTER: ${{ inputs.better }}
     steps:
       - uses: actions/checkout@v4
       - name: Install kind

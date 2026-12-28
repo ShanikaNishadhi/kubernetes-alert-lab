@@ -1,5 +1,5 @@
 """Breaks one thing, then records when the outside check fails and when each default alert fires."""
-import concurrent.futures, json, os, subprocess, sys, threading, time, urllib.request
+import concurrent.futures, json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
 S = os.environ["SCENARIO"]; OBSERVE = float(os.environ["OBSERVE"]) * 60; SETTLE = float(os.environ["SETTLE"]) * 60
 def sh(c, check=True):
     r = subprocess.run(c, shell=True, capture_output=True, text=True, timeout=180)
@@ -55,6 +55,11 @@ before = alerts(); print("Already active before the break:", sorted(before), flu
 threading.Thread(target=outside, daemon=True).start(); time.sleep(30)
 healthy = sum(o for _, o in probe) / len(probe)
 if healthy < 0.95: raise SystemExit(f"The application wasn't healthy before the break ({healthy:.0%})")
+BETTER = os.environ.get("BETTER") == "true"
+if BETTER:
+    # Make sure the added alerts have data to work with before anything is broken.
+    for q in ('probe_success{job="shop-probe"} == 1', 'http_requests_total{namespace="shop",code="200"}', 'kube_deployment_status_replicas_available{namespace="kube-system",deployment="coredns"} > 0'):
+        if not json.loads(get("http://localhost:30090/api/v1/query?query=" + urllib.parse.quote(q))[1])["data"]["result"]: raise SystemExit("No data for " + q)
 start = time.time(); filled = BREAK[S](); t0 = filled if S == "etcd-full" else start
 print("Broken at", time.strftime("%H:%M:%S", time.gmtime(t0)), flush=True)
 pending, firing, sent, errors, shown = {}, {}, {}, 0, False
@@ -75,7 +80,7 @@ after = [(t - t0, ok) for t, ok in probe if t >= t0]
 bad = [t for t, ok in after if not ok]
 # Three failed checks in a row count as noticed, so one slow answer isn't counted.
 noticed = next((after[i][0] for i in range(2, len(after)) if not any(ok for _, ok in after[i-2:i+1])), None)
-res = dict(scenario=S, run=os.environ.get("RUN", "1"), observed_minutes=OBSERVE / 60, baseline=sorted(map(list, before)), pending=pending, firing=firing,
+res = dict(scenario=S, better_alerts=BETTER, run=os.environ.get("RUN", "1"), observed_minutes=OBSERVE / 60, baseline=sorted(map(list, before)), pending=pending, firing=firing,
     in_alertmanager=sent, outside_first_failure=bad and round(bad[0], 1) or None, outside_noticed=noticed and round(noticed, 1),
     outside_failed_share=round(len(bad) / max(1, len(after)), 3), monitoring_read_errors=errors)
 json.dump(res, open("result.json", "w"), indent=1); print(json.dumps(res, indent=1))

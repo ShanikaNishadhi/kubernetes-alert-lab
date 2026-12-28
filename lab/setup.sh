@@ -29,4 +29,5 @@ kubectl rollout status -n monitoring statefulset/alertmanager-main --timeout=6m
 kubectl wait -n monitoring --for=condition=Available deployment --all --timeout=5m
 kubectl uncordon kind-worker2
 kubectl rollout status -n shop deployment/shop --timeout=3m
+if [ "${BETTER:-false}" = true ]; then kubectl apply -f better-alerts.yaml; fi
 kubectl get pods -A -o wide

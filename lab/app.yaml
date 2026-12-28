@@ -17,7 +17,7 @@ spec:
         - name: shop
           image: python:3.13-alpine
           command: [python, -u, /app/app.py]
-          ports: [{containerPort: 8080}]
+          ports: [{name: http, containerPort: 8080}]
           readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5, timeoutSeconds: 3}
           livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 10, timeoutSeconds: 3, initialDelaySeconds: 5}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 128Mi}}

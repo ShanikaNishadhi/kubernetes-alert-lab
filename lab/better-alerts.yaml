@@ -1,0 +1,64 @@
+# Four alerts that cover what the default ones miss. Change "shop" to your own application.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata: {name: shop, namespace: monitoring}
+spec:
+  jobName: shop-probe
+  interval: 15s
+  module: http_2xx
+  prober: {url: "blackbox-exporter.monitoring.svc:19115"}
+  targets: {staticConfig: {static: ["http://shop.shop.svc.cluster.local/"]}}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: app-alerts, namespace: monitoring}
+spec:
+  groups:
+    - name: app-alerts
+      rules:
+        # Sends a real request to the application. "up == 0" covers the case where the probe itself can't be reached.
+        - alert: AppNotAnswering
+          expr: probe_success{job="shop-probe"} == 0 or up{job="shop-probe"} == 0
+          for: 1m
+          labels: {severity: critical}
+          annotations: {summary: "The application doesn't answer requests"}
+        - alert: AppFailingRequests
+          expr: |
+            sum by (namespace) (rate(http_requests_total{namespace="shop", code=~"5.."}[2m]))
+              / sum by (namespace) (rate(http_requests_total{namespace="shop"}[2m])) > 0.05
+          for: 1m
+          labels: {severity: critical}
+          annotations: {summary: "More than 5% of requests fail"}
+        - alert: AppHasNoWorkingCopies
+          expr: |
+            kube_deployment_status_replicas_available{namespace="shop"} == 0
+              and kube_deployment_spec_replicas{namespace="shop"} > 0
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "No copy of the application is ready"}
+        - alert: ClusterDNSDown
+          expr: kube_deployment_status_replicas_available{namespace="kube-system", deployment="coredns"} == 0
+          for: 1m
+          labels: {severity: critical}
+          annotations: {summary: "No DNS pod is ready"}
+---
+# Lets Prometheus read the application's own numbers.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata: {name: shop, namespace: shop}
+spec:
+  selector: {matchLabels: {app: shop}}
+  podMetricsEndpoints: [{port: http, path: /metrics, interval: 15s}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: prometheus-k8s, namespace: shop}
+rules:
+  - {apiGroups: [""], resources: [services, endpoints, pods], verbs: [get, list, watch]}
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: prometheus-k8s, namespace: shop}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-k8s}
+subjects: [{kind: ServiceAccount, name: prometheus-k8s, namespace: monitoring}]
